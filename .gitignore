@@ -1,4 +1,6 @@
 node_modules/
 out/
+webview/chat.js
+webview/chat.js.map
 *.vsix
 .vscode-test/

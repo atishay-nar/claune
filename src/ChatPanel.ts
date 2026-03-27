@@ -1,9 +1,7 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
-import * as path from 'path';
 import { AgentRunner } from './AgentRunner';
 import { StreamEvent } from './types';
-import { createNewPanel } from './extension';
 
 function getNonce(): string {
   let text = '';
@@ -14,73 +12,69 @@ function getNonce(): string {
   return text;
 }
 
-export class ChatPanel {
-  private readonly _panel: vscode.WebviewPanel;
-  private _runner: AgentRunner | null = null;
-  private _isRunning = false;
+export class ChatPanel implements vscode.WebviewViewProvider {
+  public static readonly viewType = 'clauneCode.chatPanel';
 
-  constructor(
-    private readonly _extensionUri: vscode.Uri,
-    private readonly _id: string,
-    title: string,
-    private readonly _onDispose: () => void,
-  ) {
-    this._panel = vscode.window.createWebviewPanel(
-      'clauneCode.chat',
-      title,
-      vscode.ViewColumn.Active,
-      {
-        enableScripts: true,
-        retainContextWhenHidden: true,
-        localResourceRoots: [_extensionUri],
-      }
-    );
+  private _view?: vscode.WebviewView;
+  private _runners = new Map<string, AgentRunner>();
+  private _running = new Set<string>();
 
-    this._panel.webview.html = this._buildHtml(this._panel.webview);
-    this._panel.onDidDispose(() => {
-      this._runner?.stop();
-      this._onDispose();
-    });
+  constructor(private readonly _extensionUri: vscode.Uri) {}
 
-    this._panel.webview.onDidReceiveMessage(async (msg) => {
+  resolveWebviewView(
+    webviewView: vscode.WebviewView,
+    _context: vscode.WebviewViewResolveContext,
+    _token: vscode.CancellationToken
+  ): void {
+    this._view = webviewView;
+    webviewView.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [this._extensionUri],
+    };
+    webviewView.webview.html = this._buildHtml(webviewView.webview);
+
+    webviewView.webview.onDidReceiveMessage(async (msg) => {
+      const convId: string = msg.convId ?? 'default';
       switch (msg.type) {
         case 'sendMessage':
-          await this._handleSendMessage(msg.text as string);
+          await this._handleSendMessage(convId, msg.text as string, (msg.attachments as string[]) || []);
           break;
 
         case 'stopAgent':
-          this._runner?.stop();
+          this._runners.get(convId)?.stop();
+          this._running.delete(convId);
+          this._post({ type: 'agentStopped', convId });
           break;
 
-        case 'newTab':
-          // Open a fresh panel tab
-          createNewPanel(this._extensionUri);
+        case 'clearConv':
+          this._runners.get(convId)?.clearHistory();
+          this._post({ type: 'convCleared', convId });
           break;
 
-        case 'clearChat':
-          this._runner?.clearHistory();
-          this._post({ type: 'chatCleared' });
+        case 'closeConv':
+          this._runners.get(convId)?.stop();
+          this._runners.delete(convId);
+          this._running.delete(convId);
           break;
 
         case 'getState': {
           const apiKey = this._getApiKey();
-          const model = this._getModel();
-          this._post({ type: 'state', hasKey: Boolean(apiKey), model, panelId: this._id });
+          this._post({ type: 'state', hasKey: Boolean(apiKey), model: this._getModel() });
           break;
         }
 
-        case 'setApiKey':
+        case 'setApiKey': {
+          const key = msg.value as string;
           await vscode.workspace
             .getConfiguration('clauneCode')
-            .update('apiKey', msg.value as string, vscode.ConfigurationTarget.Global);
-          if (this._runner) {
-            this._runner.setApiKey(msg.value as string);
-          } else {
-            this._runner = new AgentRunner(msg.value as string);
+            .update('apiKey', key, vscode.ConfigurationTarget.Global);
+          for (const runner of this._runners.values()) {
+            runner.setApiKey(key);
           }
           this._post({ type: 'apiKeySaved' });
           vscode.window.showInformationMessage('Claune Code: API key saved.');
           break;
+        }
 
         case 'setModel':
           await vscode.workspace
@@ -95,59 +89,60 @@ export class ChatPanel {
           this._post({ type: 'fileMatches', files: files.map(f => vscode.workspace.asRelativePath(f)) });
           break;
         }
-
-        case 'setPanelTitle':
-          this._panel.title = msg.title as string;
-          break;
       }
     });
 
-    // Init runner if key already set
-    const apiKey = this._getApiKey();
-    if (apiKey) {
-      this._runner = new AgentRunner(apiKey);
-    }
-
-    // Send initial state to webview once it's ready
-    // Small delay to allow the webview to load its script
+    // Send initial state once webview is ready
     setTimeout(() => {
-      const hasKey = Boolean(this._getApiKey());
-      this._post({ type: 'state', hasKey, model: this._getModel(), panelId: this._id });
+      this._post({ type: 'state', hasKey: Boolean(this._getApiKey()), model: this._getModel() });
     }, 300);
   }
 
-  reveal(): void {
-    this._panel.reveal(vscode.ViewColumn.Active);
-  }
-
-  private async _handleSendMessage(text: string): Promise<void> {
-    if (this._isRunning) return;
+  private async _handleSendMessage(convId: string, text: string, attachments: string[] = []): Promise<void> {
+    if (this._running.has(convId)) return;
 
     const apiKey = this._getApiKey();
     if (!apiKey) {
-      this._post({ type: 'error', text: 'No API key set. Click ⚙ to add your Anthropic API key.' });
+      this._post({ type: 'error', convId, text: 'No API key set. Click ⚙ to add your Anthropic API key.' });
       return;
     }
 
-    if (!this._runner) {
-      this._runner = new AgentRunner(apiKey);
+    if (!this._runners.has(convId)) {
+      this._runners.set(convId, new AgentRunner(apiKey));
     }
 
-    this._isRunning = true;
-    this._post({ type: 'agentStarted' });
+    // Build message — prepend attached file contents as context
+    let fullMessage = text;
+    if (attachments.length > 0) {
+      const wsRoot = vscode.workspace.workspaceFolders?.[0]?.uri;
+      const parts: string[] = [];
+      for (const rel of attachments) {
+        try {
+          const uri = wsRoot ? vscode.Uri.joinPath(wsRoot, rel) : vscode.Uri.file(rel);
+          const bytes = await vscode.workspace.fs.readFile(uri);
+          parts.push(`<file path="${rel}">\n${Buffer.from(bytes).toString('utf8')}\n</file>`);
+        } catch { /* skip unreadable files */ }
+      }
+      if (parts.length > 0) {
+        fullMessage = `<context>\n${parts.join('\n\n')}\n</context>\n\n${text}`;
+      }
+    }
 
-    await this._runner.run(
-      text,
-      (event: StreamEvent) => this._post({ type: 'streamEvent', event }),
+    this._running.add(convId);
+    this._post({ type: 'agentStarted', convId });
+
+    await this._runners.get(convId)!.run(
+      fullMessage,
+      (event: StreamEvent) => this._post({ type: 'streamEvent', convId, event }),
       this._getModel()
     );
 
-    this._isRunning = false;
-    this._post({ type: 'agentDone' });
+    this._running.delete(convId);
+    this._post({ type: 'agentDone', convId });
   }
 
   private _post(msg: unknown): void {
-    this._panel.webview.postMessage(msg);
+    this._view?.webview.postMessage(msg);
   }
 
   private _getApiKey(): string {

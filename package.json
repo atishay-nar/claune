@@ -17,6 +17,24 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "claune-code",
+          "title": "Claune Code",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "claune-code": [
+        {
+          "type": "webview",
+          "id": "clauneCode.chatPanel",
+          "name": "Chat"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "clauneCode.openChat",
@@ -66,7 +84,11 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.2.85",
     "@anthropic-ai/sdk": "^0.36.0",
-    "@modelcontextprotocol/sdk": "^1.28.0"
+    "@modelcontextprotocol/sdk": "^1.28.0",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

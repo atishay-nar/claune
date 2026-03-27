@@ -3,28 +3,42 @@ const isWatch = process.argv.includes('--watch');
 const isMinify = process.argv.includes('--minify');
 
 /** @type {import('esbuild').BuildOptions} */
-const config = {
+const extensionConfig = {
   entryPoints: ['src/extension.ts'],
   bundle: true,
   outfile: 'out/extension.js',
-  external: ['vscode'],   // vscode is provided by the VS Code runtime, never bundle it
+  external: ['vscode'],
   format: 'cjs',
   platform: 'node',
   target: 'node18',
   sourcemap: true,
   minify: isMinify,
-  // The SDK spawns its own subprocess (the Claude Code CLI), so any node-specific
-  // modules it uses at runtime are fine — we only need the JS wrapper bundled.
   mainFields: ['main', 'module'],
 };
 
+/** @type {import('esbuild').BuildOptions} */
+const webviewConfig = {
+  entryPoints: ['webview-src/index.tsx'],
+  bundle: true,
+  outfile: 'webview/chat.js',
+  format: 'iife',
+  platform: 'browser',
+  target: 'es2020',
+  jsx: 'automatic',
+  sourcemap: true,
+  minify: isMinify,
+};
+
 if (isWatch) {
-  esbuild.context(config).then(ctx => {
-    ctx.watch();
-    console.log('Watching for changes...');
-  });
+  Promise.all([
+    esbuild.context(extensionConfig).then(ctx => ctx.watch()),
+    esbuild.context(webviewConfig).then(ctx => ctx.watch()),
+  ]).then(() => console.log('Watching for changes...'));
 } else {
-  esbuild.build(config).then(() => {
+  Promise.all([
+    esbuild.build(extensionConfig),
+    esbuild.build(webviewConfig),
+  ]).then(() => {
     console.log('Build complete.');
   }).catch(() => process.exit(1));
 }

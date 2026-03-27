@@ -149,7 +149,7 @@
     currentAssistDiv.className = 'message assistant';
     currentAssistDiv.innerHTML = `
       <div class="msg-header">
-        <span class="msg-role">Claude</span>
+        <span class="msg-role">Claune</span>
         <div class="thinking-dots" id="thinking">
           <div class="thinking-dot"></div>
           <div class="thinking-dot"></div>

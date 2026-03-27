@@ -26,7 +26,7 @@ export class ChatPanel {
     private readonly _onDispose: () => void,
   ) {
     this._panel = vscode.window.createWebviewPanel(
-      'claudeCode.chat',
+      'clauneCode.chat',
       title,
       vscode.ViewColumn.Active,
       {
@@ -71,7 +71,7 @@ export class ChatPanel {
 
         case 'setApiKey':
           await vscode.workspace
-            .getConfiguration('claudeCode')
+            .getConfiguration('clauneCode')
             .update('apiKey', msg.value as string, vscode.ConfigurationTarget.Global);
           if (this._runner) {
             this._runner.setApiKey(msg.value as string);
@@ -79,12 +79,12 @@ export class ChatPanel {
             this._runner = new AgentRunner(msg.value as string);
           }
           this._post({ type: 'apiKeySaved' });
-          vscode.window.showInformationMessage('Claude Code: API key saved.');
+          vscode.window.showInformationMessage('Claune Code: API key saved.');
           break;
 
         case 'setModel':
           await vscode.workspace
-            .getConfiguration('claudeCode')
+            .getConfiguration('clauneCode')
             .update('model', msg.value as string, vscode.ConfigurationTarget.Global);
           break;
 
@@ -151,11 +151,11 @@ export class ChatPanel {
   }
 
   private _getApiKey(): string {
-    return vscode.workspace.getConfiguration('claudeCode').get<string>('apiKey', '');
+    return vscode.workspace.getConfiguration('clauneCode').get<string>('apiKey', '');
   }
 
   private _getModel(): string {
-    return vscode.workspace.getConfiguration('claudeCode').get<string>('model', 'claude-opus-4-6');
+    return vscode.workspace.getConfiguration('clauneCode').get<string>('model', 'claude-opus-4-6');
   }
 
   private _buildHtml(webview: vscode.Webview): string {

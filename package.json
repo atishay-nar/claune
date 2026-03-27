@@ -1,9 +1,9 @@
 {
-  "name": "claude-code-vscode",
-  "displayName": "Claude Code",
-  "description": "AI coding assistant powered by Claude — replicate the Claude Code experience in VS Code",
+  "name": "claune-code-vscode",
+  "displayName": "Claune Code",
+  "description": "AI coding assistant powered by Claude — replicate the Claude Code extension experience in VS Code",
   "version": "0.0.1",
-  "publisher": "claude-code",
+  "publisher": "claune-code",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -19,31 +19,31 @@
   "contributes": {
     "commands": [
       {
-        "command": "claudeCode.openChat",
-        "title": "Claude Code: Open Chat"
+        "command": "clauneCode.openChat",
+        "title": "Claune Code: Open Chat"
       },
       {
-        "command": "claudeCode.setApiKey",
-        "title": "Claude Code: Set API Key"
+        "command": "clauneCode.setApiKey",
+        "title": "Claune Code: Set API Key"
       }
     ],
     "keybindings": [
       {
-        "command": "claudeCode.openChat",
+        "command": "clauneCode.openChat",
         "key": "ctrl+shift+c",
         "mac": "cmd+shift+c"
       }
     ],
     "configuration": {
-      "title": "Claude Code",
+      "title": "Claune Code",
       "properties": {
-        "claudeCode.apiKey": {
+        "clauneCode.apiKey": {
           "type": "string",
           "default": "",
           "description": "Anthropic API Key (sk-ant-...)",
           "scope": "application"
         },
-        "claudeCode.model": {
+        "clauneCode.model": {
           "type": "string",
           "default": "claude-opus-4-6",
           "enum": [
@@ -51,7 +51,7 @@
             "claude-sonnet-4-6",
             "claude-haiku-4-5-20251001"
           ],
-          "description": "Claude model to use for the agent"
+          "description": "Claune model to use for the agent"
         }
       }
     }

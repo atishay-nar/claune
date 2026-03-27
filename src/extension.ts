@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { ChatPanel } from './ChatPanel';
 
 export function activate(context: vscode.ExtensionContext): void {
-  const provider = new ChatPanel(context.extensionUri);
+  const provider = new ChatPanel(context);
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(

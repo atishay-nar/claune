@@ -59,7 +59,12 @@ export class AgentRunner {
     this.currentQuery?.interrupt();
   }
 
-  async run(userMessage: string, emit: ToolEmitter, model: string): Promise<void> {
+  async run(userMessage: string, emit: ToolEmitter, model: string, mode: 'normal' | 'plan' | 'think' = 'normal'): Promise<void> {
+    if (!this.apiKey) {
+      emit({ type: 'error', error: 'No API key configured. Please enter your Anthropic API key.' });
+      return;
+    }
+
     if (!this.claudePath) {
       emit({
         type: 'error',
@@ -76,20 +81,19 @@ export class AgentRunner {
         cwd,
         model,
         pathToClaudeCodeExecutable: this.claudePath,
-        // Pass API key via env option rather than mutating process.env globally
         env: { ...process.env, ANTHROPIC_API_KEY: this.apiKey } as Record<string, string>,
-        // Pre-approve all standard tools so no interactive prompts appear
         allowedTools: [
           'Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep',
           'WebSearch', 'WebFetch', 'AskUserQuestion', 'Agent',
           'MultiEdit', 'NotebookRead', 'NotebookEdit', 'TodoRead', 'TodoWrite',
         ],
-        // Blanket approval via canUseTool for anything not in the list above
         canUseTool: async () => ({ behavior: 'allow' as const }),
-        permissionMode: 'acceptEdits',
-        // Stream text incrementally
+        permissionMode: mode === 'plan' ? 'plan' : 'acceptEdits',
         includePartialMessages: true,
-        // Resume existing session for multi-turn conversation
+        ...(mode === 'think' ? {
+          thinking: { type: 'adaptive' as const },
+          thinkingEffortLevel: 'high' as const,
+        } : {}),
         ...(this.sessionId ? { resume: this.sessionId } : {}),
       },
     });

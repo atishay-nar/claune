@@ -1,4 +1,16 @@
-import React, { useReducer, useEffect, useRef } from 'react';
+import React, { useReducer, useEffect, useRef, useCallback } from 'react';
+import { marked } from 'marked';
+import { markedHighlight } from 'marked-highlight';
+import hljs from 'highlight.js';
+
+// ─── Configure markdown renderer ──────────────────────────────────────────────
+marked.use(markedHighlight({
+  highlight(code, lang) {
+    const language = hljs.getLanguage(lang) ? lang : 'plaintext';
+    return hljs.highlight(code, { language }).value;
+  },
+}));
+marked.use({ breaks: true, gfm: true });
 
 // ─── VS Code API ───────────────────────────────────────────────────────────────
 declare function acquireVsCodeApi(): { postMessage(msg: unknown): void };
@@ -36,6 +48,8 @@ interface Conv {
   running: boolean;
 }
 
+type AgentMode = 'normal' | 'plan' | 'think';
+
 interface AppState {
   convs: Record<string, Conv>;
   order: string[];
@@ -43,7 +57,10 @@ interface AppState {
   counter: number;
   hasKey: boolean;
   model: string;
+  mode: AgentMode;
   showSettings: boolean;
+  showHistory: boolean;
+  showApiKeyModal: boolean;
   mentionFiles: string[];
   mentionStart: number;
   mentionSelIdx: number;
@@ -69,6 +86,7 @@ type Action =
   | { type: 'CONV_CLEARED'; convId: string }
   | { type: 'SET_STATE'; hasKey: boolean; model: string }
   | { type: 'API_KEY_SAVED' }
+  | { type: 'SET_MODE'; mode: AgentMode }
   | { type: 'FILE_MATCHES'; files: string[] }
   | { type: 'TOGGLE_SETTINGS' }
   | { type: 'MENTION_START'; start: number }
@@ -78,7 +96,10 @@ type Action =
   | { type: 'REMOVE_ATTACHMENT'; file: string }
   | { type: 'CLEAR_ATTACHMENTS' }
   | { type: 'TOGGLE_ATTACH_SEARCH' }
-  | { type: 'CLOSE_ATTACH_SEARCH' };
+  | { type: 'CLOSE_ATTACH_SEARCH' }
+  | { type: 'TOGGLE_HISTORY' }
+  | { type: 'CLOSE_HISTORY' }
+  | { type: 'RESTORE_CONVS'; convs: Record<string, Conv>; order: string[]; activeId: string; counter: number };
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 let _id = 0;
@@ -133,7 +154,7 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, counter, convs: { ...state.convs, [conv.id]: conv }, order: [...state.order, conv.id], activeId: conv.id };
     }
 
-    case 'SWITCH': return { ...state, activeId: action.id };
+    case 'SWITCH': return { ...state, activeId: action.id, showHistory: false };
 
     case 'RENAME': return updateConv(state, action.id, c => ({ ...c, name: action.name }));
 
@@ -229,10 +250,13 @@ function reducer(state: AppState, action: Action): AppState {
       return updateConv(state, action.convId, c => ({ ...c, msgs: [], running: false }));
 
     case 'SET_STATE':
-      return { ...state, hasKey: action.hasKey, model: action.model, showSettings: !action.hasKey };
+      return { ...state, hasKey: action.hasKey, model: action.model, showApiKeyModal: !action.hasKey };
 
     case 'API_KEY_SAVED':
-      return { ...state, showSettings: false };
+      return { ...state, showApiKeyModal: false, showSettings: false };
+
+    case 'SET_MODE':
+      return { ...state, mode: action.mode };
 
     case 'FILE_MATCHES':
       return { ...state, mentionFiles: action.files };
@@ -271,6 +295,22 @@ function reducer(state: AppState, action: Action): AppState {
     case 'CLOSE_ATTACH_SEARCH':
       return { ...state, showAttachSearch: false, mentionFiles: [] };
 
+    case 'TOGGLE_HISTORY':
+      return { ...state, showHistory: !state.showHistory };
+
+    case 'CLOSE_HISTORY':
+      return { ...state, showHistory: false };
+
+    case 'RESTORE_CONVS':
+      // Restore persisted conversations; reset any running state
+      return {
+        ...state,
+        convs: action.convs,
+        order: action.order,
+        activeId: action.activeId,
+        counter: action.counter,
+      };
+
     default: return state;
   }
 }
@@ -284,7 +324,10 @@ const initialState: AppState = {
   counter: 1,
   hasKey: false,
   model: 'claude-opus-4-6',
+  mode: 'normal',
   showSettings: false,
+  showHistory: false,
+  showApiKeyModal: false,
   mentionFiles: [],
   mentionStart: -1,
   mentionSelIdx: -1,
@@ -310,29 +353,58 @@ const TOOL_ICONS: Record<string, string> = {
   Glob: '🔍', Grep: '🔎', WebSearch: '🌐', WebFetch: '🔗', Agent: '🤖',
 };
 
-// ─── ToolBlock component ───────────────────────────────────────────────────────
-function ToolBlock({ part, onToggle }: { part: ToolPart; onToggle: () => void }) {
-  const icon = TOOL_ICONS[part.toolName] || '🔧';
-  return (
-    <div className={`tool-block state-${part.status}${part.expanded ? ' expanded' : ''}`}>
-      <div className="tool-header" onClick={onToggle}>
-        <span className="tool-icon">{icon}</span>
-        <span className="tool-name">{part.toolName}</span>
-        <span className="tool-arg">{part.toolArg || '…'}</span>
-        <span className={`tool-badge ${part.status}`}>{part.status}</span>
-        <span className="tool-chevron">▶</span>
-      </div>
-      {part.expanded && (
-        <div className="tool-body">
-          {part.output || (part.error ? `Error: ${part.error}` : '')}
-        </div>
-      )}
-    </div>
-  );
+// ─── Markdown text block with copy button ─────────────────────────────────────
+function MarkdownBlock({ text, isUser }: { text: string; isUser: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  const html = isUser
+    ? text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>')
+    : marked.parse(text) as string;
+
+  // Inject copy buttons into every <pre> block after render
+  useEffect(() => {
+    if (!ref.current) return;
+    ref.current.querySelectorAll('pre').forEach(pre => {
+      if (pre.querySelector('.copy-btn')) return; // already added
+      const btn = document.createElement('button');
+      btn.className = 'copy-btn';
+      btn.textContent = 'Copy';
+      btn.addEventListener('click', () => {
+        const code = pre.querySelector('code')?.textContent ?? pre.textContent ?? '';
+        navigator.clipboard.writeText(code).then(() => {
+          btn.textContent = 'Copied!';
+          setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+        }).catch(() => {
+          vscode.postMessage({ type: 'copyToClipboard', text: code });
+          btn.textContent = 'Copied!';
+          setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+        });
+      });
+      pre.style.position = 'relative';
+      pre.appendChild(btn);
+    });
+  });
+
+  return <div ref={ref} className={isUser ? 'msg-text user-text' : 'msg-text markdown'} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 // ─── Message component ─────────────────────────────────────────────────────────
-function ChatMessage({ msg, convId, dispatch }: { msg: Msg; convId: string; dispatch: React.Dispatch<Action> }) {
+function ChatMessage({ msg }: { msg: Msg; convId: string; dispatch: React.Dispatch<Action> }) {
+  const toolParts = msg.parts.filter((p): p is ToolPart => p.kind === 'tool');
+  const errorTools = toolParts.filter(p => p.status === 'error');
+  const activeTool = msg.streaming
+    ? [...toolParts].reverse().find(p => p.status === 'running')
+    : undefined;
+
+  // Full text content of this message (for message-level copy)
+  const fullText = msg.parts.filter(p => p.kind === 'text').map(p => (p as TextPart).text).join('\n');
+
+  const copyMessage = useCallback(() => {
+    navigator.clipboard.writeText(fullText).catch(() => {
+      vscode.postMessage({ type: 'copyToClipboard', text: fullText });
+    });
+  }, [fullText]);
+
   return (
     <div className={`message ${msg.role}`}>
       <div className="msg-header">
@@ -344,6 +416,9 @@ function ChatMessage({ msg, convId, dispatch }: { msg: Msg; convId: string; disp
             <div className="thinking-dot" />
           </div>
         )}
+        {!msg.streaming && fullText && (
+          <button className="msg-copy-btn" title="Copy message" onClick={copyMessage}>Copy</button>
+        )}
       </div>
       <div className="msg-body">
         {msg.attachments && msg.attachments.length > 0 && (
@@ -353,16 +428,27 @@ function ChatMessage({ msg, convId, dispatch }: { msg: Msg; convId: string; disp
             ))}
           </div>
         )}
+
+        {/* Live status chip */}
+        {activeTool && (
+          <div className="tool-status">
+            <span className="tool-status-icon">{TOOL_ICONS[activeTool.toolName] || '🔧'}</span>
+            <span className="tool-status-label">{activeTool.toolName}</span>
+            {activeTool.toolArg && <span className="tool-status-arg">{activeTool.toolArg}</span>}
+          </div>
+        )}
+
+        {/* Tool errors */}
+        {errorTools.map(p => (
+          <div key={p.toolId} className="tool-error-chip">
+            ⚠ {p.toolName}{p.toolArg ? ` (${p.toolArg})` : ''}: {p.error}
+          </div>
+        ))}
+
+        {/* Rendered content */}
         {msg.parts.map((part, i) => {
-          if (part.kind === 'text')  return <div key={i} className="msg-text">{part.text}</div>;
+          if (part.kind === 'text')  return <MarkdownBlock key={i} text={part.text} isUser={msg.role === 'user'} />;
           if (part.kind === 'error') return <div key={i} className="error-banner">{part.text}</div>;
-          if (part.kind === 'tool')  return (
-            <ToolBlock
-              key={part.toolId}
-              part={part}
-              onToggle={() => dispatch({ type: 'TOOL_TOGGLE', convId, toolId: part.toolId })}
-            />
-          );
           return null;
         })}
       </div>
@@ -424,6 +510,19 @@ export function App() {
         case 'convCleared':  dispatch({ type: 'CONV_CLEARED',  convId }); break;
         case 'apiKeySaved':  dispatch({ type: 'API_KEY_SAVED' }); break;
         case 'fileMatches':  dispatch({ type: 'FILE_MATCHES', files: msg.files || [] }); break;
+        case 'fileBrowsed':
+          for (const f of (msg.files as string[] || [])) {
+            dispatch({ type: 'ADD_ATTACHMENT', file: f });
+          }
+          break;
+        case 'activeFile':
+          if (msg.path) dispatch({ type: 'ADD_ATTACHMENT', file: msg.path });
+          break;
+        case 'restoreConvs':
+          if (msg.convs) {
+            dispatch({ type: 'RESTORE_CONVS', convs: msg.convs, order: msg.order, activeId: msg.activeId, counter: msg.counter });
+          }
+          break;
         case 'error':        dispatch({ type: 'ERROR_BANNER', convId: activeIdRef.current, text: msg.text || 'An error occurred' }); break;
       }
     };
@@ -451,6 +550,29 @@ export function App() {
       setTimeout(() => attachInputRef.current?.focus(), 30);
     }
   }, [state.showAttachSearch]);
+
+  // Escape dismisses history panel
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && state.showHistory) dispatch({ type: 'CLOSE_HISTORY' });
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [state.showHistory]);
+
+  // Persist conversations whenever they change (debounced)
+  useEffect(() => {
+    const t = setTimeout(() => {
+      vscode.postMessage({
+        type: 'persistConvs',
+        convs: state.convs,
+        order: state.order,
+        activeId: state.activeId,
+        counter: state.counter,
+      });
+    }, 500);
+    return () => clearTimeout(t);
+  }, [state.convs, state.order, state.activeId, state.counter]);
 
   // ── Textarea helpers ─────────────────────────────────────────────────────────
   function autoResize() {
@@ -491,9 +613,10 @@ export function App() {
   function sendMessage(overrideText?: string) {
     const text = overrideText ?? inputRef.current?.value.trim();
     if (!text || !activeConv || activeConv.running) return;
+    if (!state.hasKey) { dispatch({ type: 'SET_STATE', hasKey: false, model: state.model }); return; }
     const atts = state.attachments;
     dispatch({ type: 'USER_MSG', convId: state.activeId, text, attachments: atts });
-    vscode.postMessage({ type: 'sendMessage', convId: state.activeId, text, attachments: atts });
+    vscode.postMessage({ type: 'sendMessage', convId: state.activeId, text, attachments: atts, mode: state.mode });
     if (!overrideText && inputRef.current) { inputRef.current.value = ''; autoResize(); }
     dispatch({ type: 'MENTION_CLEAR' });
     if (atts.length > 0) dispatch({ type: 'CLEAR_ATTACHMENTS' });
@@ -520,59 +643,95 @@ export function App() {
   return (
     <div id="app">
 
+      {/* ── API Key modal (blocks everything until key is provided) ────────── */}
+      {state.showApiKeyModal && (
+        <div id="api-key-modal">
+          <div id="api-key-modal-box">
+            <div id="api-key-modal-logo"><AnthropicLogo /></div>
+            <h2>Welcome to Claune Code</h2>
+            <p>Enter your Anthropic API key to get started. Your key is stored securely in VS Code settings.</p>
+            <div id="api-key-modal-input-row">
+              <input
+                type="password"
+                ref={apiKeyRef}
+                placeholder="sk-ant-api03-..."
+                autoComplete="off"
+                spellCheck={false}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    const k = apiKeyRef.current?.value.trim();
+                    if (k) vscode.postMessage({ type: 'setApiKey', value: k });
+                  }
+                }}
+              />
+              <button onClick={() => {
+                const k = apiKeyRef.current?.value.trim();
+                if (k) vscode.postMessage({ type: 'setApiKey', value: k });
+              }}>Connect</button>
+            </div>
+            <p className="api-key-modal-hint">
+              Get your key at <span className="api-key-link">console.anthropic.com</span>
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* ── Topbar ─────────────────────────────────────────────────────────── */}
       <div id="topbar">
-        <div id="tab-strip">
-          {state.order.map(id => {
-            const conv = state.convs[id];
-            const isActive = id === state.activeId;
-            return (
-              <div
-                key={id}
-                className={`tab${isActive ? ' active' : ''}`}
-                onClick={() => dispatch({ type: 'SWITCH', id })}
-              >
-                <span
-                  className="tab-title"
-                  contentEditable
-                  suppressContentEditableWarning
-                  onBlur={e => {
-                    const name = e.currentTarget.textContent?.trim() || conv.name;
-                    dispatch({ type: 'RENAME', id, name });
-                  }}
-                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLElement).blur(); } }}
-                  onClick={e => { if (!isActive) { e.stopPropagation(); dispatch({ type: 'SWITCH', id }); } else { e.stopPropagation(); } }}
-                >
-                  {conv.name}
-                </span>
-                {state.order.length > 1 && (
-                  <span
-                    className="tab-close"
-                    onClick={e => {
-                      e.stopPropagation();
-                      vscode.postMessage({ type: 'closeConv', convId: id });
-                      dispatch({ type: 'CLOSE', id });
-                    }}
-                  >×</span>
-                )}
-              </div>
-            );
-          })}
-          <button id="btn-new-tab" title="New conversation" onClick={() => dispatch({ type: 'NEW_CONV' })}>＋</button>
+        <div id="topbar-left">
+          <button
+            id="btn-history"
+            title="Session history"
+            className={state.showHistory ? 'active' : ''}
+            onClick={() => dispatch({ type: 'TOGGLE_HISTORY' })}
+          >☰</button>
+          <span id="topbar-conv-name">
+            {activeConv?.name === 'unknown' ? 'New conversation' : (activeConv?.name ?? 'New conversation')}
+          </span>
         </div>
-
         <div id="topbar-right">
-          <button id="btn-clear" title="Clear this conversation"
-            onClick={() => vscode.postMessage({ type: 'clearConv', convId: state.activeId })}
-          >↺</button>
-          <button id="btn-stop" title="Stop agent" disabled={!activeConv?.running}
-            onClick={() => vscode.postMessage({ type: 'stopAgent', convId: state.activeId })}
-          >■</button>
           <button id="btn-settings" title="Settings"
             onClick={() => dispatch({ type: 'TOGGLE_SETTINGS' })}
           >⚙</button>
         </div>
       </div>
+
+      {/* ── History panel overlay ──────────────────────────────────────────── */}
+      {state.showHistory && (
+        <>
+          <div id="history-backdrop" onClick={() => dispatch({ type: 'CLOSE_HISTORY' })} />
+          <div id="history-panel">
+            <div id="history-panel-header">
+              <span id="history-panel-title">Sessions</span>
+              <button id="btn-new-conv" onClick={() => {
+                dispatch({ type: 'NEW_CONV' });
+                dispatch({ type: 'CLOSE_HISTORY' });
+              }}>+ New</button>
+            </div>
+            <div id="history-list">
+              {state.order.map(id => {
+                const conv = state.convs[id];
+                const isActive = id === state.activeId;
+                const lastMsg = conv.msgs[conv.msgs.length - 1];
+                const firstPart = lastMsg?.parts.find(p => p.kind === 'text');
+                const hint = firstPart?.kind === 'text' ? (firstPart as TextPart).text.slice(0, 45) : '';
+                return (
+                  <div
+                    key={id}
+                    className={`history-item${isActive ? ' active' : ''}`}
+                    onClick={() => dispatch({ type: 'SWITCH', id })}
+                  >
+                    <div className="history-item-name">
+                      {conv.name === 'unknown' ? 'New conversation' : conv.name}
+                    </div>
+                    {hint && <div className="history-item-hint">{hint}</div>}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
 
       {/* ── Settings panel ─────────────────────────────────────────────────── */}
       {state.showSettings && (
@@ -655,8 +814,9 @@ export function App() {
               <div
                 key={f}
                 className={`mention-item${i === state.mentionSelIdx ? ' selected' : ''}`}
+                title={f}
                 onMouseDown={e => { e.preventDefault(); dispatch({ type: 'ADD_ATTACHMENT', file: f }); }}
-              >📄 {f}</div>
+              >📄 {f.split('/').pop() || f.split('\\').pop() || f}<span className="mention-item-path">{f}</span></div>
             ))}
           </div>
         )}
@@ -665,8 +825,8 @@ export function App() {
         {state.attachments.length > 0 && (
           <div id="attachment-chips">
             {state.attachments.map(f => (
-              <span key={f} className="attachment-chip">
-                📄 {f.split('/').pop()}
+              <span key={f} className="attachment-chip" title={f}>
+                📄 {f.split('/').pop() || f.split('\\').pop() || f}
                 <span
                   className="attachment-chip-remove"
                   onClick={() => dispatch({ type: 'REMOVE_ATTACHMENT', file: f })}
@@ -682,7 +842,7 @@ export function App() {
             <input
               id="attach-search-input"
               ref={attachInputRef}
-              placeholder="Search workspace files…"
+              placeholder="Search files… (any path)"
               autoComplete="off"
               spellCheck={false}
               onInput={e => {
@@ -699,6 +859,11 @@ export function App() {
                 }
               }}
             />
+            <button
+              id="btn-browse-file"
+              title="Browse for any file"
+              onClick={() => vscode.postMessage({ type: 'browseFile' })}
+            >Browse…</button>
           </div>
         )}
 
@@ -710,10 +875,15 @@ export function App() {
             className={state.showAttachSearch ? 'active' : ''}
             onClick={() => dispatch({ type: 'TOGGLE_ATTACH_SEARCH' })}
           >+</button>
+          <button
+            id="btn-active-file"
+            title="Attach active editor file"
+            onClick={() => vscode.postMessage({ type: 'getActiveFile' })}
+          >◈</button>
           <textarea
             id="message-input"
             ref={inputRef}
-            placeholder="Ask Claune… (Enter to send · Shift+Enter for newline · @ to mention files)"
+            placeholder="Ask Claune…"
             rows={1}
             spellCheck={false}
             disabled={activeConv?.running}
@@ -721,6 +891,42 @@ export function App() {
             onInput={() => { autoResize(); checkMention(); }}
           />
           <button id="btn-send" disabled={activeConv?.running} onClick={() => sendMessage()}>↑</button>
+        </div>
+
+        {/* Bottom bar — mode selector always visible, stop/clear when there are messages */}
+        <div id="action-row">
+          <div id="mode-selector">
+            <button
+              className={`mode-btn${state.mode === 'normal' ? ' active' : ''}`}
+              title="Normal mode"
+              onClick={() => dispatch({ type: 'SET_MODE', mode: 'normal' })}
+            >Normal</button>
+            <button
+              className={`mode-btn${state.mode === 'plan' ? ' active' : ''}`}
+              title="Plan mode — Claude describes what it would do without executing"
+              onClick={() => dispatch({ type: 'SET_MODE', mode: 'plan' })}
+            >Plan</button>
+            <button
+              className={`mode-btn${state.mode === 'think' ? ' active' : ''}`}
+              title="Think mode — Extended reasoning before responding"
+              onClick={() => dispatch({ type: 'SET_MODE', mode: 'think' })}
+            >Think</button>
+          </div>
+          {hasMessages && (
+            <div id="conv-actions">
+              <button
+                id="btn-stop"
+                title="Stop agent"
+                disabled={!activeConv?.running}
+                onClick={() => vscode.postMessage({ type: 'stopAgent', convId: state.activeId })}
+              >■ Stop</button>
+              <button
+                id="btn-clear"
+                title="Clear conversation"
+                onClick={() => vscode.postMessage({ type: 'clearConv', convId: state.activeId })}
+              >↺ Clear</button>
+            </div>
+          )}
         </div>
 
       </div>

@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
+import * as path from 'path';
 import { AgentRunner } from './AgentRunner';
 import { StreamEvent } from './types';
 
@@ -93,9 +94,9 @@ export class ChatPanel implements vscode.WebviewViewProvider {
         case 'readFile': {
           const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
           const filePath = vscode.Uri.file(
-            require('path').isAbsolute(msg.path)
-              ? msg.path
-              : require('path').join(cwd, msg.path)
+            path.isAbsolute(msg.path as string)
+              ? msg.path as string
+              : path.join(cwd, msg.path as string)
           );
           try {
             const doc = await vscode.workspace.openTextDocument(filePath);

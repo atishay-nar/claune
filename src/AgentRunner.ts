@@ -4,18 +4,47 @@ import {
   type SDKAssistantMessage,
   type SDKUserMessage,
   type SDKResultMessage,
+  type SDKResultError,
   type SDKPartialAssistantMessage,
 } from '@anthropic-ai/claude-agent-sdk';
+import { execSync } from 'child_process';
 import * as vscode from 'vscode';
 import { ToolEmitter } from './types';
+
+/** Resolve the absolute path to the `claude` CLI, searching common install locations. */
+function findClaudePath(): string | undefined {
+  // 1. Try PATH as-is (works if VS Code inherited the right shell PATH)
+  try {
+    const p = execSync('which claude', { encoding: 'utf8' }).trim();
+    if (p) return p;
+  } catch { /* not on PATH */ }
+
+  // 2. Common install locations
+  const candidates = [
+    '/usr/local/bin/claude',
+    `${process.env.HOME}/.local/bin/claude`,
+    `${process.env.HOME}/.npm-global/bin/claude`,
+    '/opt/homebrew/bin/claude',
+    '/usr/bin/claude',
+  ];
+  for (const c of candidates) {
+    try {
+      execSync(`test -x ${c}`, { encoding: 'utf8' });
+      return c;
+    } catch { /* not found */ }
+  }
+  return undefined;
+}
 
 export class AgentRunner {
   private apiKey: string;
   private sessionId: string | null = null;
   private currentQuery: ReturnType<typeof query> | null = null;
+  private claudePath: string | undefined;
 
   constructor(apiKey: string) {
     this.apiKey = apiKey;
+    this.claudePath = findClaudePath();
   }
 
   setApiKey(apiKey: string): void {
@@ -23,7 +52,6 @@ export class AgentRunner {
   }
 
   clearHistory(): void {
-    // Forget session so the next call starts fresh
     this.sessionId = null;
   }
 
@@ -32,28 +60,36 @@ export class AgentRunner {
   }
 
   async run(userMessage: string, emit: ToolEmitter, model: string): Promise<void> {
-    // The SDK subprocess reads the API key from the environment
-    process.env.ANTHROPIC_API_KEY = this.apiKey;
+    if (!this.claudePath) {
+      emit({
+        type: 'error',
+        error: 'Claude CLI not found. Install it with: npm install -g @anthropic-ai/claude-code',
+      });
+      return;
+    }
 
-    const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
 
     const q = query({
       prompt: userMessage,
       options: {
         cwd,
         model,
+        pathToClaudeCodeExecutable: this.claudePath,
+        // Pass API key via env option rather than mutating process.env globally
+        env: { ...process.env, ANTHROPIC_API_KEY: this.apiKey } as Record<string, string>,
         // Pre-approve all standard tools so no interactive prompts appear
         allowedTools: [
           'Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep',
           'WebSearch', 'WebFetch', 'AskUserQuestion', 'Agent',
           'MultiEdit', 'NotebookRead', 'NotebookEdit', 'TodoRead', 'TodoWrite',
         ],
-        // Additional blanket approval via canUseTool for any tool not in the list above
+        // Blanket approval via canUseTool for anything not in the list above
         canUseTool: async () => ({ behavior: 'allow' as const }),
         permissionMode: 'acceptEdits',
-        // Include partial streaming events so text appears incrementally
+        // Stream text incrementally
         includePartialMessages: true,
-        // Resume the previous session if one exists (multi-turn conversation)
+        // Resume existing session for multi-turn conversation
         ...(this.sessionId ? { resume: this.sessionId } : {}),
       },
     });
@@ -156,7 +192,6 @@ export class AgentRunner {
             emit({
               type: 'tool_end',
               toolId: block.tool_use_id,
-              // Truncate for display; full output was already consumed by Claude
               toolOutput: output.length > 600
                 ? output.substring(0, 600) + '\n… (truncated for display)'
                 : output,
@@ -172,24 +207,22 @@ export class AgentRunner {
         if (msg.subtype === 'success') {
           emit({ type: 'done' });
         } else {
-          // SDKResultError
-          const errorMsg = (msg as unknown as { error?: string }).error ?? 'Agent stopped with an error.';
-          emit({ type: 'error', error: errorMsg });
+          const err = msg as SDKResultError;
+          const detail = err.errors?.join('; ') ?? err.subtype;
+          emit({ type: 'error', error: `Agent stopped: ${detail}` });
         }
         break;
       }
 
-      // ── System messages (init, status, etc.) ─────────────────────────────
+      // ── System init — save session_id for multi-turn resume ──────────────
       case 'system': {
         const sys = message as { type: 'system'; subtype: string; session_id: string };
         if (sys.subtype === 'init') {
-          // Save session_id so future calls can resume this conversation
           this.sessionId = sys.session_id;
         }
         break;
       }
 
-      // All other message types (rate_limit_event, tool_progress, etc.) ignored
       default:
         break;
     }

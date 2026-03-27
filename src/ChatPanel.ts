@@ -139,12 +139,6 @@ export class ChatPanel implements vscode.WebviewViewProvider {
       }
     });
 
-    // Send initial state once webview is ready
-    setTimeout(() => {
-      this._post({ type: 'state', hasKey: Boolean(this._getApiKey()), model: this._getModel() });
-      const saved = this._context.globalState.get<unknown>('claune.convs');
-      if (saved) this._post({ type: 'restoreConvs', ...(saved as object) });
-    }, 300);
   }
 
   private async _handleSendMessage(convId: string, text: string, attachments: string[] = [], mode: 'normal' | 'plan' | 'think' = 'normal'): Promise<void> {

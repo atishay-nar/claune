@@ -74856,7 +74856,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       case "NEW_CONV": {
         const counter = state.counter + 1;
         const conv = makeConv(counter);
-        return { ...state, counter, convs: { ...state.convs, [conv.id]: conv }, order: [...state.order, conv.id], activeId: conv.id };
+        return { ...state, counter, convs: { ...state.convs, [conv.id]: conv }, order: [...state.order, conv.id], activeId: conv.id, showHistory: false };
       }
       case "SWITCH":
         return { ...state, activeId: action.id, showHistory: false };
@@ -74918,7 +74918,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
           action.convId,
           (c) => updateLastMsg(c, (msg) => ({
             ...msg,
-            parts: [...msg.parts, { kind: "tool", toolId: action.toolId, toolName: action.toolName, toolArg: action.toolArg, status: "running", expanded: false }]
+            parts: [...msg.parts, { kind: "tool", toolId: action.toolId, toolName: action.toolName, toolArg: action.toolArg, status: "running" }]
           }))
         );
       }
@@ -74932,13 +74932,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         return updateConv(
           state,
           action.convId,
-          (c) => updateToolInConv(c, action.toolId, (p) => ({ ...p, status: "error", error: action.error, expanded: true }))
-        );
-      case "TOOL_TOGGLE":
-        return updateConv(
-          state,
-          action.convId,
-          (c) => updateToolInConv(c, action.toolId, (p) => ({ ...p, expanded: !p.expanded }))
+          (c) => updateToolInConv(c, action.toolId, (p) => ({ ...p, status: "error", error: action.error }))
         );
       case "ERROR_BANNER":
         return updateConv(
@@ -74990,14 +74984,13 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         return { ...state, showHistory: !state.showHistory };
       case "CLOSE_HISTORY":
         return { ...state, showHistory: false };
-      case "RESTORE_CONVS":
-        return {
-          ...state,
-          convs: action.convs,
-          order: action.order,
-          activeId: action.activeId,
-          counter: action.counter
-        };
+      case "RESTORE_CONVS": {
+        const convs = {};
+        for (const [id, conv] of Object.entries(action.convs)) {
+          convs[id] = { ...conv, running: false };
+        }
+        return { ...state, convs, order: action.order, activeId: action.activeId, counter: action.counter };
+      }
       default:
         return state;
     }
@@ -75085,7 +75078,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     }, [fullText]);
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: `message ${msg.role}`, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "msg-header", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "msg-role", children: msg.role === "user" ? "You" : "Claune" }),
+        msg.role === "assistant" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "msg-role", children: "Claune" }),
         msg.streaming && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "thinking-dots", children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "thinking-dot" }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "thinking-dot" }),
@@ -75299,6 +75292,17 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         setTimeout(() => attachInputRef.current?.focus(), 30);
       }
     }, [state.showAttachSearch]);
+    const [elapsed, setElapsed] = (0, import_react.useState)(0);
+    (0, import_react.useEffect)(() => {
+      if (!activeConv?.running) {
+        setElapsed(0);
+        return;
+      }
+      setElapsed(0);
+      const start = Date.now();
+      const id = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1e3)), 500);
+      return () => clearInterval(id);
+    }, [activeConv?.running]);
     (0, import_react.useEffect)(() => {
       const handler = (e) => {
         if (e.key === "Escape" && state.showHistory) dispatch({ type: "CLOSE_HISTORY" });
@@ -75433,17 +75437,29 @@ Please report this to https://github.com/markedjs/marked.`, e) {
               children: "\u2630"
             }
           ),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "button",
+            {
+              id: "btn-new-conv-topbar",
+              title: "New session",
+              onClick: () => dispatch({ type: "NEW_CONV" }),
+              children: "+"
+            }
+          ),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { id: "topbar-conv-name", children: activeConv?.name === "unknown" ? "New conversation" : activeConv?.name ?? "New conversation" })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { id: "topbar-right", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "button",
-          {
-            id: "btn-settings",
-            title: "Settings",
-            onClick: () => dispatch({ type: "TOGGLE_SETTINGS" }),
-            children: "\u2699"
-          }
-        ) })
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { id: "topbar-right", children: [
+          activeConv?.running && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { id: "runtime-indicator", children: elapsed >= 60 ? `${Math.floor(elapsed / 60)}m ${elapsed % 60}s` : `${elapsed}s` }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "button",
+            {
+              id: "btn-settings",
+              title: "Settings",
+              onClick: () => dispatch({ type: "TOGGLE_SETTINGS" }),
+              children: "\u2699"
+            }
+          )
+        ] })
       ] }),
       state.showHistory && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         HistoryPanel,
@@ -75494,9 +75510,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       !hasMessages ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { id: "welcome", children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "welcome-logo", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AnthropicLogo, {}) }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", { children: "Claune Code" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "welcome-sub", children: "Your AI coding assistant" }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "suggestion-grid", children: SUGGESTIONS.map(({ label, prompt }) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "suggestion-chip", onClick: () => sendMessage(prompt), children: label }, label)) })
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { id: "messages", ref: messagesRef, role: "log", "aria-live": "polite", children: activeConv.msgs.map((msg) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChatMessage, { msg, convId: state.activeId, dispatch }, msg.id)) }),
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { id: "messages", ref: messagesRef, role: "log", "aria-live": "polite", children: activeConv.msgs.map((msg) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChatMessage, { msg }, msg.id)) }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { id: "input-area", children: [
         !state.showAttachSearch && state.mentionFiles.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { id: "mention-dropdown", role: "listbox", children: state.mentionFiles.map((f, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "div",

@@ -4,3 +4,6 @@ webview/chat.js
 webview/chat.js.map
 *.vsix
 .vscode-test/
+.DS_Store
+.env
+.env.local

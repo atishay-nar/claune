@@ -29,7 +29,6 @@ interface ToolPart  {
   status: ToolStatus;
   output?: string;
   error?: string;
-  expanded: boolean;
 }
 type MsgPart = TextPart | ToolPart | ErrorPart;
 
@@ -79,7 +78,6 @@ type Action =
   | { type: 'TOOL_START'; convId: string; toolId: string; toolName: string; toolArg: string }
   | { type: 'TOOL_END'; convId: string; toolId: string; output: string }
   | { type: 'TOOL_ERROR'; convId: string; toolId: string; error: string }
-  | { type: 'TOOL_TOGGLE'; convId: string; toolId: string }
   | { type: 'ERROR_BANNER'; convId: string; text: string }
   | { type: 'AGENT_DONE'; convId: string }
   | { type: 'AGENT_STOPPED'; convId: string }
@@ -151,7 +149,7 @@ function reducer(state: AppState, action: Action): AppState {
     case 'NEW_CONV': {
       const counter = state.counter + 1;
       const conv = makeConv(counter);
-      return { ...state, counter, convs: { ...state.convs, [conv.id]: conv }, order: [...state.order, conv.id], activeId: conv.id };
+      return { ...state, counter, convs: { ...state.convs, [conv.id]: conv }, order: [...state.order, conv.id], activeId: conv.id, showHistory: false };
     }
 
     case 'SWITCH': return { ...state, activeId: action.id, showHistory: false };
@@ -215,7 +213,7 @@ function reducer(state: AppState, action: Action): AppState {
       return updateConv(state, action.convId, c =>
         updateLastMsg(c, msg => ({
           ...msg,
-          parts: [...msg.parts, { kind: 'tool', toolId: action.toolId, toolName: action.toolName, toolArg: action.toolArg, status: 'running', expanded: false } as ToolPart],
+          parts: [...msg.parts, { kind: 'tool', toolId: action.toolId, toolName: action.toolName, toolArg: action.toolArg, status: 'running' } as ToolPart],
         }))
       );
     }
@@ -227,12 +225,7 @@ function reducer(state: AppState, action: Action): AppState {
 
     case 'TOOL_ERROR':
       return updateConv(state, action.convId, c =>
-        updateToolInConv(c, action.toolId, p => ({ ...p, status: 'error', error: action.error, expanded: true }))
-      );
-
-    case 'TOOL_TOGGLE':
-      return updateConv(state, action.convId, c =>
-        updateToolInConv(c, action.toolId, p => ({ ...p, expanded: !p.expanded }))
+        updateToolInConv(c, action.toolId, p => ({ ...p, status: 'error', error: action.error }))
       );
 
     case 'ERROR_BANNER':
@@ -301,15 +294,14 @@ function reducer(state: AppState, action: Action): AppState {
     case 'CLOSE_HISTORY':
       return { ...state, showHistory: false };
 
-    case 'RESTORE_CONVS':
-      // Restore persisted conversations; reset any running state
-      return {
-        ...state,
-        convs: action.convs,
-        order: action.order,
-        activeId: action.activeId,
-        counter: action.counter,
-      };
+    case 'RESTORE_CONVS': {
+      // Reset running on all restored convs — the subprocess is gone after a reload
+      const convs: Record<string, Conv> = {};
+      for (const [id, conv] of Object.entries(action.convs)) {
+        convs[id] = { ...conv, running: false };
+      }
+      return { ...state, convs, order: action.order, activeId: action.activeId, counter: action.counter };
+    }
 
     default: return state;
   }
@@ -389,7 +381,7 @@ function MarkdownBlock({ text, isUser }: { text: string; isUser: boolean }) {
 }
 
 // ─── Message component ─────────────────────────────────────────────────────────
-function ChatMessage({ msg }: { msg: Msg; convId: string; dispatch: React.Dispatch<Action> }) {
+function ChatMessage({ msg }: { msg: Msg }) {
   const [errorsOpen, setErrorsOpen] = useState(false);
 
   const toolParts = msg.parts.filter((p): p is ToolPart => p.kind === 'tool');
@@ -409,7 +401,7 @@ function ChatMessage({ msg }: { msg: Msg; convId: string; dispatch: React.Dispat
   return (
     <div className={`message ${msg.role}`}>
       <div className="msg-header">
-        <span className="msg-role">{msg.role === 'user' ? 'You' : 'Claune'}</span>
+        {msg.role === 'assistant' && <span className="msg-role">Claune</span>}
         {msg.streaming && (
           <div className="thinking-dots">
             <div className="thinking-dot" />
@@ -634,6 +626,16 @@ export function App() {
     }
   }, [state.showAttachSearch]);
 
+  // Runtime timer
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!activeConv?.running) { setElapsed(0); return; }
+    setElapsed(0);
+    const start = Date.now();
+    const id = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 500);
+    return () => clearInterval(id);
+  }, [activeConv?.running]);
+
   // Escape dismisses history panel
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -768,11 +770,23 @@ export function App() {
             className={state.showHistory ? 'active' : ''}
             onClick={() => dispatch({ type: 'TOGGLE_HISTORY' })}
           >☰</button>
+          <button
+            id="btn-new-conv-topbar"
+            title="New session"
+            onClick={() => dispatch({ type: 'NEW_CONV' })}
+          >+</button>
           <span id="topbar-conv-name">
             {activeConv?.name === 'unknown' ? 'New conversation' : (activeConv?.name ?? 'New conversation')}
           </span>
         </div>
         <div id="topbar-right">
+          {activeConv?.running && (
+            <span id="runtime-indicator">
+              {elapsed >= 60
+                ? `${Math.floor(elapsed / 60)}m ${elapsed % 60}s`
+                : `${elapsed}s`}
+            </span>
+          )}
           <button id="btn-settings" title="Settings"
             onClick={() => dispatch({ type: 'TOGGLE_SETTINGS' })}
           >⚙</button>
@@ -828,7 +842,6 @@ export function App() {
         <div id="welcome">
           <div className="welcome-logo"><AnthropicLogo /></div>
           <h1>Claune Code</h1>
-          <p className="welcome-sub">Your AI coding assistant</p>
           <div className="suggestion-grid">
             {SUGGESTIONS.map(({ label, prompt }) => (
               <button key={label} className="suggestion-chip" onClick={() => sendMessage(prompt)}>
@@ -840,7 +853,7 @@ export function App() {
       ) : (
         <div id="messages" ref={messagesRef} role="log" aria-live="polite">
           {activeConv.msgs.map(msg => (
-            <ChatMessage key={msg.id} msg={msg} convId={state.activeId} dispatch={dispatch} />
+            <ChatMessage key={msg.id} msg={msg} />
           ))}
         </div>
       )}

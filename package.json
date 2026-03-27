@@ -17,48 +17,23 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
-    "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "claude-code",
-          "title": "Claude Code",
-          "icon": "media/icon.svg"
-        }
-      ]
-    },
-    "views": {
-      "claude-code": [
-        {
-          "type": "webview",
-          "id": "claudeCode.chatPanel",
-          "name": "Chat"
-        }
-      ]
-    },
     "commands": [
       {
-        "command": "claudeCode.newChat",
-        "title": "Claude Code: New Chat",
-        "icon": "$(add)"
+        "command": "claudeCode.openChat",
+        "title": "Claude Code: Open Chat"
       },
       {
         "command": "claudeCode.setApiKey",
         "title": "Claude Code: Set API Key"
-      },
-      {
-        "command": "claudeCode.stopAgent",
-        "title": "Claude Code: Stop Agent"
       }
     ],
-    "menus": {
-      "view/title": [
-        {
-          "command": "claudeCode.newChat",
-          "when": "view == claudeCode.chatPanel",
-          "group": "navigation"
-        }
-      ]
-    },
+    "keybindings": [
+      {
+        "command": "claudeCode.openChat",
+        "key": "ctrl+shift+c",
+        "mac": "cmd+shift+c"
+      }
+    ],
     "configuration": {
       "title": "Claude Code",
       "properties": {

@@ -184,7 +184,13 @@ export class ChatPanel implements vscode.WebviewViewProvider {
 
     await this._runners.get(convId)!.run(
       fullMessage,
-      (event: StreamEvent) => this._post({ type: 'streamEvent', convId, event }),
+      (event: StreamEvent) => {
+        if (event.type === 'auth_error') {
+          this._post({ type: 'state', hasKey: false, model: this._getModel() });
+        } else {
+          this._post({ type: 'streamEvent', convId, event });
+        }
+      },
       this._getModel(),
       mode
     );

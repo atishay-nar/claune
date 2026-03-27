@@ -75073,6 +75073,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { ref, className: isUser ? "msg-text user-text" : "msg-text markdown", dangerouslySetInnerHTML: { __html: html } });
   }
   function ChatMessage({ msg }) {
+    const [errorsOpen, setErrorsOpen] = (0, import_react.useState)(false);
     const toolParts = msg.parts.filter((p) => p.kind === "tool");
     const errorTools = toolParts.filter((p) => p.status === "error");
     const activeTool = msg.streaming ? [...toolParts].reverse().find((p) => p.status === "running") : void 0;
@@ -75102,18 +75103,93 @@ Please report this to https://github.com/markedjs/marked.`, e) {
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "tool-status-label", children: activeTool.toolName }),
           activeTool.toolArg && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "tool-status-arg", children: activeTool.toolArg })
         ] }),
-        errorTools.map((p) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "tool-error-chip", children: [
-          "\u26A0 ",
-          p.toolName,
-          p.toolArg ? ` (${p.toolArg})` : "",
-          ": ",
-          p.error
-        ] }, p.toolId)),
+        !msg.streaming && errorTools.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "tool-issues", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", { className: "tool-issues-toggle", onClick: () => setErrorsOpen((o) => !o), children: [
+            "\u26A0 ",
+            errorTools.length,
+            " tool issue",
+            errorTools.length > 1 ? "s" : "",
+            " ",
+            errorsOpen ? "\u25B2" : "\u25BC"
+          ] }),
+          errorsOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "tool-issues-detail", children: errorTools.map((p) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "tool-issue-row", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "tool-issue-name", children: [
+              TOOL_ICONS[p.toolName] || "\u{1F527}",
+              " ",
+              p.toolName,
+              p.toolArg ? ` (${p.toolArg})` : ""
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "tool-issue-msg", children: p.error })
+          ] }, p.toolId)) })
+        ] }),
         msg.parts.map((part, i) => {
           if (part.kind === "text") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MarkdownBlock, { text: part.text, isUser: msg.role === "user" }, i);
           if (part.kind === "error") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "error-banner", children: part.text }, i);
           return null;
         })
+      ] })
+    ] });
+  }
+  function HistoryPanel({ state, dispatch }) {
+    const [deletingId, setDeletingId] = (0, import_react.useState)(null);
+    const isOnly = state.order.length <= 1;
+    function confirmDelete(id) {
+      dispatch({ type: "CLOSE", id });
+      vscode.postMessage({ type: "closeConv", convId: id });
+      setDeletingId(null);
+    }
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { id: "history-backdrop", onClick: () => {
+        dispatch({ type: "CLOSE_HISTORY" });
+        setDeletingId(null);
+      } }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { id: "history-panel", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { id: "history-panel-header", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { id: "history-panel-title", children: "Sessions" }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { id: "btn-new-conv", onClick: () => {
+            dispatch({ type: "NEW_CONV" });
+            dispatch({ type: "CLOSE_HISTORY" });
+          }, children: "+ New" })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { id: "history-list", children: state.order.map((id) => {
+          const conv = state.convs[id];
+          const isActive = id === state.activeId;
+          const lastMsg = conv.msgs[conv.msgs.length - 1];
+          const firstPart = lastMsg?.parts.find((p) => p.kind === "text");
+          const hint = firstPart?.kind === "text" ? firstPart.text.slice(0, 45) : "";
+          const isConfirming = deletingId === id;
+          return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "div",
+            {
+              className: `history-item${isActive ? " active" : ""}${isConfirming ? " confirming" : ""}`,
+              children: isConfirming ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "history-item-confirm", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "history-item-confirm-msg", children: "Delete this session?" }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "history-item-confirm-btns", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "history-confirm-yes", onClick: () => confirmDelete(id), children: "Delete" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "history-confirm-no", onClick: () => setDeletingId(null), children: "Cancel" })
+                ] })
+              ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "history-item-body", onClick: () => dispatch({ type: "SWITCH", id }), children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "history-item-name", children: conv.name === "unknown" ? "New conversation" : conv.name }),
+                  hint && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "history-item-hint", children: hint })
+                ] }),
+                !isOnly && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                  "button",
+                  {
+                    className: "history-item-delete",
+                    title: "Delete session",
+                    onClick: (e) => {
+                      e.stopPropagation();
+                      setDeletingId(id);
+                    },
+                    children: "\xD7"
+                  }
+                )
+              ] })
+            },
+            id
+          );
+        }) })
       ] })
     ] });
   }
@@ -75369,37 +75445,13 @@ Please report this to https://github.com/markedjs/marked.`, e) {
           }
         ) })
       ] }),
-      state.showHistory && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { id: "history-backdrop", onClick: () => dispatch({ type: "CLOSE_HISTORY" }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { id: "history-panel", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { id: "history-panel-header", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { id: "history-panel-title", children: "Sessions" }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { id: "btn-new-conv", onClick: () => {
-              dispatch({ type: "NEW_CONV" });
-              dispatch({ type: "CLOSE_HISTORY" });
-            }, children: "+ New" })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { id: "history-list", children: state.order.map((id) => {
-            const conv = state.convs[id];
-            const isActive = id === state.activeId;
-            const lastMsg = conv.msgs[conv.msgs.length - 1];
-            const firstPart = lastMsg?.parts.find((p) => p.kind === "text");
-            const hint = firstPart?.kind === "text" ? firstPart.text.slice(0, 45) : "";
-            return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-              "div",
-              {
-                className: `history-item${isActive ? " active" : ""}`,
-                onClick: () => dispatch({ type: "SWITCH", id }),
-                children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "history-item-name", children: conv.name === "unknown" ? "New conversation" : conv.name }),
-                  hint && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "history-item-hint", children: hint })
-                ]
-              },
-              id
-            );
-          }) })
-        ] })
-      ] }),
+      state.showHistory && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        HistoryPanel,
+        {
+          state,
+          dispatch
+        }
+      ),
       state.showSettings && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { id: "settings-panel", children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "settings-row", children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { htmlFor: "api-key-input", children: "API Key" }),

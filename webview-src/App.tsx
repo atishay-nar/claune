@@ -1,4 +1,4 @@
-import React, { useReducer, useEffect, useRef, useCallback } from 'react';
+import React, { useReducer, useEffect, useRef, useCallback, useState } from 'react';
 import { marked } from 'marked';
 import { markedHighlight } from 'marked-highlight';
 import hljs from 'highlight.js';
@@ -390,13 +390,14 @@ function MarkdownBlock({ text, isUser }: { text: string; isUser: boolean }) {
 
 // ─── Message component ─────────────────────────────────────────────────────────
 function ChatMessage({ msg }: { msg: Msg; convId: string; dispatch: React.Dispatch<Action> }) {
+  const [errorsOpen, setErrorsOpen] = useState(false);
+
   const toolParts = msg.parts.filter((p): p is ToolPart => p.kind === 'tool');
   const errorTools = toolParts.filter(p => p.status === 'error');
   const activeTool = msg.streaming
     ? [...toolParts].reverse().find(p => p.status === 'running')
     : undefined;
 
-  // Full text content of this message (for message-level copy)
   const fullText = msg.parts.filter(p => p.kind === 'text').map(p => (p as TextPart).text).join('\n');
 
   const copyMessage = useCallback(() => {
@@ -429,7 +430,7 @@ function ChatMessage({ msg }: { msg: Msg; convId: string; dispatch: React.Dispat
           </div>
         )}
 
-        {/* Live status chip */}
+        {/* Live status chip — visible only while streaming */}
         {activeTool && (
           <div className="tool-status">
             <span className="tool-status-icon">{TOOL_ICONS[activeTool.toolName] || '🔧'}</span>
@@ -438,12 +439,24 @@ function ChatMessage({ msg }: { msg: Msg; convId: string; dispatch: React.Dispat
           </div>
         )}
 
-        {/* Tool errors */}
-        {errorTools.map(p => (
-          <div key={p.toolId} className="tool-error-chip">
-            ⚠ {p.toolName}{p.toolArg ? ` (${p.toolArg})` : ''}: {p.error}
+        {/* Tool issues — collapsed toggle, only shown after streaming ends */}
+        {!msg.streaming && errorTools.length > 0 && (
+          <div className="tool-issues">
+            <button className="tool-issues-toggle" onClick={() => setErrorsOpen(o => !o)}>
+              ⚠ {errorTools.length} tool issue{errorTools.length > 1 ? 's' : ''} {errorsOpen ? '▲' : '▼'}
+            </button>
+            {errorsOpen && (
+              <div className="tool-issues-detail">
+                {errorTools.map(p => (
+                  <div key={p.toolId} className="tool-issue-row">
+                    <span className="tool-issue-name">{TOOL_ICONS[p.toolName] || '🔧'} {p.toolName}{p.toolArg ? ` (${p.toolArg})` : ''}</span>
+                    <span className="tool-issue-msg">{p.error}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-        ))}
+        )}
 
         {/* Rendered content */}
         {msg.parts.map((part, i) => {
@@ -453,6 +466,76 @@ function ChatMessage({ msg }: { msg: Msg; convId: string; dispatch: React.Dispat
         })}
       </div>
     </div>
+  );
+}
+
+// ─── History panel ────────────────────────────────────────────────────────────
+function HistoryPanel({ state, dispatch }: { state: AppState; dispatch: React.Dispatch<Action> }) {
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const isOnly = state.order.length <= 1;
+
+  function confirmDelete(id: string) {
+    dispatch({ type: 'CLOSE', id });
+    vscode.postMessage({ type: 'closeConv', convId: id });
+    setDeletingId(null);
+  }
+
+  return (
+    <>
+      <div id="history-backdrop" onClick={() => { dispatch({ type: 'CLOSE_HISTORY' }); setDeletingId(null); }} />
+      <div id="history-panel">
+        <div id="history-panel-header">
+          <span id="history-panel-title">Sessions</span>
+          <button id="btn-new-conv" onClick={() => {
+            dispatch({ type: 'NEW_CONV' });
+            dispatch({ type: 'CLOSE_HISTORY' });
+          }}>+ New</button>
+        </div>
+        <div id="history-list">
+          {state.order.map(id => {
+            const conv = state.convs[id];
+            const isActive = id === state.activeId;
+            const lastMsg = conv.msgs[conv.msgs.length - 1];
+            const firstPart = lastMsg?.parts.find(p => p.kind === 'text');
+            const hint = firstPart?.kind === 'text' ? (firstPart as TextPart).text.slice(0, 45) : '';
+            const isConfirming = deletingId === id;
+
+            return (
+              <div
+                key={id}
+                className={`history-item${isActive ? ' active' : ''}${isConfirming ? ' confirming' : ''}`}
+              >
+                {isConfirming ? (
+                  <div className="history-item-confirm">
+                    <span className="history-item-confirm-msg">Delete this session?</span>
+                    <div className="history-item-confirm-btns">
+                      <button className="history-confirm-yes" onClick={() => confirmDelete(id)}>Delete</button>
+                      <button className="history-confirm-no" onClick={() => setDeletingId(null)}>Cancel</button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="history-item-body" onClick={() => dispatch({ type: 'SWITCH', id })}>
+                      <div className="history-item-name">
+                        {conv.name === 'unknown' ? 'New conversation' : conv.name}
+                      </div>
+                      {hint && <div className="history-item-hint">{hint}</div>}
+                    </div>
+                    {!isOnly && (
+                      <button
+                        className="history-item-delete"
+                        title="Delete session"
+                        onClick={e => { e.stopPropagation(); setDeletingId(id); }}
+                      >×</button>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -698,39 +781,10 @@ export function App() {
 
       {/* ── History panel overlay ──────────────────────────────────────────── */}
       {state.showHistory && (
-        <>
-          <div id="history-backdrop" onClick={() => dispatch({ type: 'CLOSE_HISTORY' })} />
-          <div id="history-panel">
-            <div id="history-panel-header">
-              <span id="history-panel-title">Sessions</span>
-              <button id="btn-new-conv" onClick={() => {
-                dispatch({ type: 'NEW_CONV' });
-                dispatch({ type: 'CLOSE_HISTORY' });
-              }}>+ New</button>
-            </div>
-            <div id="history-list">
-              {state.order.map(id => {
-                const conv = state.convs[id];
-                const isActive = id === state.activeId;
-                const lastMsg = conv.msgs[conv.msgs.length - 1];
-                const firstPart = lastMsg?.parts.find(p => p.kind === 'text');
-                const hint = firstPart?.kind === 'text' ? (firstPart as TextPart).text.slice(0, 45) : '';
-                return (
-                  <div
-                    key={id}
-                    className={`history-item${isActive ? ' active' : ''}`}
-                    onClick={() => dispatch({ type: 'SWITCH', id })}
-                  >
-                    <div className="history-item-name">
-                      {conv.name === 'unknown' ? 'New conversation' : conv.name}
-                    </div>
-                    {hint && <div className="history-item-hint">{hint}</div>}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </>
+        <HistoryPanel
+          state={state}
+          dispatch={dispatch}
+        />
       )}
 
       {/* ── Settings panel ─────────────────────────────────────────────────── */}

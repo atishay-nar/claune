@@ -139,8 +139,11 @@ export class AgentRunner {
         const msg = message as SDKAssistantMessage;
 
         if (msg.error) {
+          if (msg.error === 'authentication_failed') {
+            emit({ type: 'auth_error' });
+            break;
+          }
           const errMap: Record<string, string> = {
-            authentication_failed: 'Authentication failed. Check your API key.',
             billing_error: 'Billing error. Check your Anthropic account.',
             rate_limit: 'Rate limit reached. Please wait a moment.',
             invalid_request: 'Invalid request.',

@@ -1,0 +1,92 @@
+{
+  "name": "claude-code-vscode",
+  "displayName": "Claude Code",
+  "description": "AI coding assistant powered by Claude — replicate the Claude Code experience in VS Code",
+  "version": "0.0.1",
+  "publisher": "claude-code",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["AI", "Chat", "Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "claude-code",
+          "title": "Claude Code",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "claude-code": [
+        {
+          "type": "webview",
+          "id": "claudeCode.chatPanel",
+          "name": "Chat"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "claudeCode.newChat",
+        "title": "Claude Code: New Chat",
+        "icon": "$(add)"
+      },
+      {
+        "command": "claudeCode.setApiKey",
+        "title": "Claude Code: Set API Key"
+      },
+      {
+        "command": "claudeCode.stopAgent",
+        "title": "Claude Code: Stop Agent"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "claudeCode.newChat",
+          "when": "view == claudeCode.chatPanel",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Claude Code",
+      "properties": {
+        "claudeCode.apiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Anthropic API Key (sk-ant-...)",
+          "scope": "application"
+        },
+        "claudeCode.model": {
+          "type": "string",
+          "default": "claude-opus-4-6",
+          "enum": [
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+            "claude-haiku-4-5-20251001"
+          ],
+          "description": "Claude model to use for the agent"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile",
+    "package": "vsce package"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.36.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.3.0"
+  }
+}

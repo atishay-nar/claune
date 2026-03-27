@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Diamond/rhombus shape representing Claude's logo -->
+  <path d="M12 2L22 12L12 22L2 12Z" stroke-width="1.5"/>
+  <!-- Inner code brackets -->
+  <path d="M9 9L6 12L9 15" stroke-width="1.5"/>
+  <path d="M15 9L18 12L15 15" stroke-width="1.5"/>
+</svg>
